@@ -1,7 +1,7 @@
 {
   "name": "x402-price-watch",
   "version": "0.1.0",
-  "description": "Pay-per-poll price watching — every check returns a fresh snapshot plus delta vs your cursor (flights via Amadeus, crypto via CoinGecko)",
+  "description": "x402-price-watch is a TypeScript Express service that sells price checks for crypto tokens (live CoinGecko) and flights (Amadeus or labeled fixtures) over x402: $0.002 USDC on Base or Solana returns a signed snapshot, the delta since your cursor, a trend and a new cursor.",
   "type": "module",
   "license": "Apache-2.0",
   "author": "nirholas <nichxbt@gmail.com>",
@@ -16,18 +16,21 @@
   },
   "keywords": [
     "x402",
+    "http-402",
     "micropayments",
     "usdc",
     "solana",
     "base",
     "ai-agents",
     "agentic-commerce",
-    "http-402",
     "price-watch",
+    "price-tracking",
     "coingecko",
     "amadeus",
-    "polling",
-    "cursor"
+    "express",
+    "typescript",
+    "cursor",
+    "polling"
   ],
   "main": "dist/server.js",
   "scripts": {

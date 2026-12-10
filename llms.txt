@@ -1,20 +1,23 @@
 # x402-price-watch
 
-> Pay-per-poll price watching: every check returns a fresh snapshot plus delta vs your cursor (flights via Amadeus, crypto via CoinGecko)
+> x402-price-watch is a TypeScript Express service that sells price checks for crypto tokens (live CoinGecko) and flights (Amadeus or labeled fixtures) over x402: $0.002 USDC on Base or Solana returns a signed snapshot, the delta since your cursor, a trend and a new cursor.
 
 x402-price-watch is an open-source repository by nirholas, part of the three.ws ecosystem.
 
 ## Docs
 
 - [README](https://github.com/nirholas/x402-price-watch/blob/HEAD/README.md): install, usage and reference
-- [Why x402 for this](https://github.com/nirholas/x402-price-watch/blob/HEAD/README.md#why-x402-for-this)
+- [What is live and what is not](https://github.com/nirholas/x402-price-watch/blob/HEAD/README.md#what-is-live-and-what-is-not)
 - [Quickstart](https://github.com/nirholas/x402-price-watch/blob/HEAD/README.md#quickstart)
 - [API](https://github.com/nirholas/x402-price-watch/blob/HEAD/README.md#api)
-- [The cursor is the whole idea](https://github.com/nirholas/x402-price-watch/blob/HEAD/README.md#the-cursor-is-the-whole-idea)
-- [How x402 works: two rails, one flow](https://github.com/nirholas/x402-price-watch/blob/HEAD/README.md#how-x402-works-two-rails-one-flow)
-- [Real backend / API keys](https://github.com/nirholas/x402-price-watch/blob/HEAD/README.md#real-backend-api-keys)
+- [The cursor](https://github.com/nirholas/x402-price-watch/blob/HEAD/README.md#the-cursor)
+- [Payment rails](https://github.com/nirholas/x402-price-watch/blob/HEAD/README.md#payment-rails)
+- [Configuration](https://github.com/nirholas/x402-price-watch/blob/HEAD/README.md#configuration)
 - [For AI agents](https://github.com/nirholas/x402-price-watch/blob/HEAD/README.md#for-ai-agents)
+- [FAQ](https://github.com/nirholas/x402-price-watch/blob/HEAD/README.md#faq)
 - [Docs](https://github.com/nirholas/x402-price-watch/blob/HEAD/README.md#docs)
+- [Support](https://github.com/nirholas/x402-price-watch/blob/HEAD/README.md#support)
+- [License](https://github.com/nirholas/x402-price-watch/blob/HEAD/README.md#license)
 - [AGENTS.md](https://github.com/nirholas/x402-price-watch/blob/HEAD/AGENTS.md): guidance for coding agents
 - [Full text for LLMs](https://github.com/nirholas/x402-price-watch/blob/HEAD/llms-full.txt): the README inlined
 

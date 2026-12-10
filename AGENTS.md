@@ -1,54 +1,53 @@
 # AGENTS.md
 
-Operating notes for AI coding agents (Claude Code, Codex, Cursor, Copilot and others) working in this repository. Everything here is derived from the files actually in the tree, so trust it over guesses, and update it when the facts change.
+Operating notes for AI coding agents working in this repository. Everything here is read from the files in the tree; update it when the facts change.
 
 ## What this repository is
 
-Pay-per-poll price watching - every check returns a fresh snapshot plus delta vs your cursor (flights via Amadeus, crypto via CoinGecko)
+x402-price-watch is a TypeScript Express service with one paid route, `GET /check` at $0.002, that returns a signed price snapshot (crypto from CoinGecko, flights from Amadeus or labeled fixtures), the delta against a client-supplied HMAC-signed cursor, a trend and a new cursor. Payment is x402 version 1 in USDC on Base or Solana. The service keeps no state.
 
-- Homepage: https://nirholas.github.io/x402-price-watch/
 - Source: https://github.com/nirholas/x402-price-watch
-- Primary language: TypeScript
-- License: Apache License 2.0 (see the LICENSE file)
+- Site: https://nirholas.github.io/x402-price-watch/ (GitHub Pages, legacy build from `/docs` on `main`)
+- License: Apache-2.0 (see `LICENSE`)
 
-## Repository layout
+## Layout
 
-- `docs/`
-- `examples/`
-- `public/`
-- `src/`
-- `README.md`
-- `LICENSE`
-- `package.json`
-
-## Setup
-
-```bash
-npm install
-```
+- `src/server.ts`: Express app: paywall on `GET /check`, free routes `/watch-key`, `/sources`, `/verify`, `/healthz`, `/.well-known/x402`, `/skill.md`, static `public/`, startup banner
+- `src/payments.ts`: Dual-rail x402 paywall (verify then settle, then the handler), env-driven rails, 402 challenge builder
+- `src/service.ts`: Query validation, watch keys, crypto and flight snapshots, delta and trend computation, signed result
+- `src/cursor.ts`: Cursor encode and decode (`base64url(JSON).hex HMAC`), status values
+- `src/sign.ts`: HMAC-SHA256 signing and verification of artifacts, dev-secret detection
+- `src/coingecko.ts`: CoinGecko `/simple/price` client
+- `src/amadeus.ts`: Amadeus Self-Service client (OAuth token, flight offers)
+- `src/fixtures.ts`: Deterministic flight fixtures used when Amadeus is not configured or fails
+- `src/schemas.ts`: Payment schemas and the input and output JSON schemas advertised in 402 bodies
+- `examples/`: `agent-client.ts` (x402-fetch end to end), `curl.md`, `mcp-tool.md`
+- `public/`: Served by the app: index.html, openapi.json, `.well-known/x402`, favicon, og image
+- `docs/`: GitHub Pages site (legacy build from `/docs` on `main`): index.html, tutorial.md, api.md, agents.md
+- `plugins/x402-price-watch/`: Claude Code plugin (skills)
+- `skill.md, openapi.json`: Agent-facing contract, served by the app and mirrored in `public/`
 
 ## Commands
+
+Node ^22.20.0 || >=24.5.0. Install with `npm install` (the lockfile is `package-lock.json`).
 
 | Task | Command |
 |---|---|
 | dev | `npm run dev` |
-| start | `npm start` |
 | build | `npm run build` |
+| start | `npm start` |
+| client | `npm run client` |
 
-Run the test and lint commands above before you consider a change finished. If a command fails on code you did not touch, say so in your report instead of silently skipping it.
+There is no test suite in this repository. After a change, run `npm run build` (tsc) and exercise `npm run dev` with `curl` against the free routes; the paid route needs a funded wallet (`npm run client`).
 
-## Conventions
+## Rules
 
-- TypeScript runs in strict mode; do not loosen `tsconfig.json` to make an error go away.
-- `.env` files are gitignored; never commit credentials, and read configuration from environment variables.
-- Commit messages follow Conventional Commits (`type(scope): summary`), matching the existing history.
-- Read the surrounding code before adding to it, and match its naming, file organisation and error-handling style.
-- Keep `README.md` accurate: if a change alters behaviour, commands or configuration, update the docs in the same commit.
-- Do not leave TODO comments, stub functions, placeholder data or commented-out code behind. Finish what you start or leave it out.
-- Small, focused commits with a subject line that describes the change, not the act of committing.
-
-## Where to raise things
-
-- Bugs and feature requests: https://github.com/nirholas/x402-price-watch/issues
-- Questions and ideas: https://github.com/nirholas/x402-price-watch/discussions
-- Security issues: report privately at https://github.com/nirholas/x402-price-watch/security/advisories/new, never in a public issue.
+- The paywall settles before the route handler runs. A 400 or 500 from `/check` has already taken the payment; keep that stated in the docs and do not claim otherwise.
+- Base defaults to `base-sepolia` but Solana defaults to mainnet. Only `SOLANA_NETWORK=devnet` selects devnet.
+- `SIGNING_SECRET` signs both artifacts and cursors. A missing secret falls back to a public dev value (the server warns at startup).
+- Flight results without Amadeus credentials are fixtures and must stay labeled `source: "fixture"`, `live: false`.
+- The field names `priceUsd`, `currentUsd` and `previousUsd` are used even when `vs` is not `usd`.
+- Keep `README.md`, `skill.md`, `openapi.json`, `public/.well-known/x402` and `docs/` in step with `src/` when prices, routes, fields or networks change.
+- Do not create or edit anything under `.github/workflows/`.
+- Never commit `.env`, keys or a real `SIGNING_SECRET`. Security issues go through `SECURITY.md`, never a public issue.
+- No TODO comments, stubs or placeholder data. Commit messages describe the change.

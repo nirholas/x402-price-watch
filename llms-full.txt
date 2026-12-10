@@ -1,67 +1,82 @@
 # x402-price-watch
 
-> Pay-per-poll price watching: every check returns a fresh snapshot plus delta vs your cursor (flights via Amadeus, crypto via CoinGecko)
+x402-price-watch is a TypeScript Express service that sells price checks for crypto tokens (live from CoinGecko) and flights (live from Amadeus, or labeled fixtures) over x402: one `GET /check` costs $0.002 in USDC on Base or Solana and returns a signed snapshot, the change since the cursor you sent, a trend read and a new cursor.
 
-# x402-price-watch
+> **Pay in USDC on Base or Solana, your client picks the rail.** Every 402 challenge lists both.
 
-> Pay-per-poll price watching: every check returns a fresh snapshot plus delta vs your cursor (flights via Amadeus, crypto via CoinGecko).
+There is no watch to create and no subscription to cancel. The server keeps no state: the response carries an HMAC-signed cursor holding the prices you just saw, and sending it back on the next call is what produces the delta.
 
-![License](https://img.shields.io/badge/license-Apache--2.0-blue)
-![x402](https://img.shields.io/badge/payments-x402%20%2F%20USDC-0052ff)
-![rails](https://img.shields.io/badge/rails-Base%20%2B%20Solana-9945ff)
-![Node](https://img.shields.io/badge/node-%E2%89%A518-brightgreen)
+## What is live and what is not
 
-> **Pay in USDC on Base or Solana: your client picks the rail.** Every 402 challenge lists both.
+| Market | Provider | Status |
+|---|---|---|
+| `crypto` | [CoinGecko](https://www.coingecko.com/en/api) `/simple/price` | Always live. Keyless; `COINGECKO_API_KEY` only raises rate limits. If CoinGecko fails the call returns 500 `check_failed`. |
+| `flight` | [Amadeus Self-Service](https://developers.amadeus.com) flight offers | Live only when `AMADEUS_CLIENT_ID` and `AMADEUS_CLIENT_SECRET` are set (defaults to the Amadeus test host). Otherwise, or when the live call fails, you get deterministic fixture fares that drift in ten-minute buckets, marked `source: "fixture"`, `live: false` and explained in `notes`. |
 
-One `GET /check` is one complete purchase: a fresh snapshot, the **delta against the cursor you sent**, a trend read, and a new cursor for next time. There is no watch to create and no subscription to cancel: the service is stateless, and the cursor is your memory.
-
-Crypto is always live (CoinGecko is keyless). Flights are live when free Amadeus credentials are set, and deterministic, clearly labeled fixtures otherwise.
-
-## Why x402 for this
-
-Watching is bursty. You check a fare twice a day for a fortnight and then never again; you check a token every minute for an hour during a move. A subscription gets that wrong in both directions: you pay through the quiet weeks and hit a rate limit in the busy hour. Per-request payment matches the shape of the need exactly: $0.002 when you look, nothing when you don't, and no account to provision before an agent can start.
+Fixture flight prices are not quotes. Check `live` before acting on one, or call the free `GET /sources` first to see whether a deployment has Amadeus credentials.
 
 ## Quickstart
 
 ```bash
 git clone https://github.com/nirholas/x402-price-watch && cd x402-price-watch
 npm install
-cp .env.example .env        # pre-filled: runs with no edits
-npm run dev                 # server on http://localhost:4044
+cp .env.example .env        # pre-filled, runs with no edits
+npm run dev                 # http://localhost:4044
 ```
 
-Then run the full paid flow with a wallet holding [Base Sepolia USDC](https://faucet.circle.com):
+Requires Node `^22.20.0 || >=24.5.0`. To run the paid flow end to end, use a wallet holding [Base Sepolia USDC](https://faucet.circle.com):
 
 ```bash
-PRIVATE_KEY=0x... npm run client   # two polls: first, then the same watch with the cursor
+PRIVATE_KEY=0x... npm run client
 ```
 
-To receive the fees yourself, set `PAY_TO_ADDRESS` (Base) and `SOLANA_PAY_TO_ADDRESS` (Solana) in `.env`: the server logs a note while the suite defaults are in use.
+`examples/agent-client.ts` checks `/sources` and `/watch-key`, makes a first paid poll, polls again with the cursor, makes a flight check, then verifies a signature with `POST /verify`.
+
+By default the receive addresses in `.env.example` are the x402 Suite's public addresses. Set `PAY_TO_ADDRESS` (Base) and `SOLANA_PAY_TO_ADDRESS` (Solana) to be paid yourself; the server logs a note while the defaults are in use.
 
 ## API
 
-| Route | Price | What you get back |
+| Route | Price | Returns |
 |---|---|---|
-| `GET /check` | $0.002 | Signed snapshot + delta vs your cursor + trend + a fresh cursor |
-| `GET /watch-key` | free | The normalized watch key your parameters map to |
-| `GET /sources` | free | Which price sources are live on this deployment |
-| `POST /verify` | free | Signature check for any check artifact issued here |
-| `GET /healthz` | free | Liveness + the rails this deployment accepts |
+| `GET /check` | $0.002 | Signed snapshot, delta against your cursor, trend, fresh cursor |
+| `GET /watch-key` | free | The normalized watch key and id your parameters map to (same validation as `/check`) |
+| `GET /sources` | free | Which providers are live on this deployment |
+| `POST /verify` | free | `{ "payload": ..., "signature": "..." }` returns `{ "valid": true or false }` |
+| `GET /healthz` | free | Liveness, the active rails and which providers are live |
+| `GET /.well-known/x402` | free | Machine-readable discovery manifest |
+| `GET /skill.md` | free | Agent-facing skill file |
+
+`GET /check` parameters:
+
+| Parameter | Applies to | Notes |
+|---|---|---|
+| `market` | both | `crypto` or `flight` (required) |
+| `ids` | crypto | Comma-separated CoinGecko ids, lowercased and deduplicated, at most 25 |
+| `vs` | crypto | Quote currency, default `usd` |
+| `origin`, `destination` | flight | 3-letter IATA codes |
+| `departureDate` | flight | `YYYY-MM-DD` |
+| `returnDate` | flight | Optional, `YYYY-MM-DD` |
+| `adults`, `cabin` | flight | Optional, default 1 adult |
+| `cursor` | both | Optional, the `cursor` from your previous response for the same watch |
 
 ```bash
-# First poll: no cursor
+# First poll, no cursor
 curl "http://localhost:4044/check?market=crypto&ids=bitcoin,ethereum"
 
 # Next poll: pass the cursor you got back
-curl "http://localhost:4044/check?market=crypto&ids=bitcoin,ethereum&cursor=eyJrIjoi…"
+curl "http://localhost:4044/check?market=crypto&ids=bitcoin,ethereum&cursor=eyJ2Ijox..."
 
 # Flights
 curl "http://localhost:4044/check?market=flight&origin=JFK&destination=LAX&departureDate=2026-09-14"
 ```
 
-## The cursor is the whole idea
+Without an `X-PAYMENT` header these return `402` with the payment requirements. Use `x402-fetch` (Base) or a Solana x402 client to pay and retry.
 
-A subscription price-watcher needs an account, a database of your watches, and a retention policy. This one needs none of that, because **the client carries the state**. Each response hands back an opaque, HMAC-signed cursor encoding the prices you just saw; send it next time and you get the delta.
+The 200 body is `{ "check": { "payload", "signature", "algorithm": "HMAC-SHA256", "canonicalization": "sorted-json" }, "payment": { ... } }`. `payload` holds `snapshot` (`items`, `missing`), `delta`, `trend`, `cursor`, `source`, `live`, `observedAt` and `notes`. Flight snapshots track `cheapest` and `cheapest_nonstop` as separate items.
+
+## The cursor
+
+The cursor is `base64url(canonical JSON)` plus a dot and a hex HMAC-SHA256, built from the watch key, the time observed and the price of each item. On the next call the server verifies it and diffs.
 
 ```json
 {
@@ -73,51 +88,95 @@ A subscription price-watcher needs an account, a database of your watches, and a
     ],
     "summary": { "up": 2, "down": 0, "flat": 0, "new": 0, "biggestMoverId": "bitcoin" }
   },
-  "trend": { "direction": "up", "basis": "cursor", "pct": 0.0422 },
-  "cursor": "eyJrIjoiY3J5cHRvOmJpdGNvaW4…"
+  "trend": { "direction": "up", "basis": "cursor", "pct": 0.0422 }
 }
 ```
 
-Two properties make this safe to hand out:
+- **Signed.** A tampered cursor is rejected with `cursorStatus: "bad_signature"`, so a client cannot invent a previous price.
+- **Scoped.** A cursor belongs to one watch key (market plus normalized parameters). A bitcoin cursor sent to a JFK to LAX check gives `wrong_watch`.
+- **Never fatal.** A rejected cursor (`malformed`, `bad_signature`, `wrong_watch`, `unsupported_version`) still returns the snapshot, with no delta and a note. With no usable cursor the trend falls back to CoinGecko's 24 hour change (`basis: "provider_24h"`), or `none` for flights.
+- **No expiry.** An old cursor yields a long `elapsedSeconds`, so read it before interpreting a percentage.
 
-- **Signed.** A tampered cursor is rejected with `cursorStatus: "bad_signature"`: a client cannot invent a "previous price" that never happened.
-- **Scoped.** A cursor belongs to one `watchKey` (the normalized market + parameters), so a bitcoin cursor can never be diffed against a JFK→LAX snapshot.
+## Payment rails
 
-A rejected cursor never fails the call. You still get the snapshot you paid for, plus a note saying why the delta is missing.
+The 402 body is x402 version 1 with one `accepts` entry per rail, both at the same price, with `maxTimeoutSeconds` 60.
 
-## How x402 works: two rails, one flow
-
-1. Client calls a paid route → server responds `402 Payment Required` with an `accepts` array holding **both** payment requirements: USDC on Base (EVM) and USDC on Solana (SVM), same price, same resource.
-2. Client picks the rail its wallet supports and authorizes exactly that amount: an EIP-3009 transfer authorization on Base, or a fee-sponsored SPL `transferChecked` on Solana: then retries with the `X-PAYMENT` header.
-3. The server reads `network` off the payload, selects the matching requirement, and verifies + settles through that rail's facilitator (x402.org for Base, PayAI for Solana by default: the reference facilitator does not settle Solana mainnet).
-4. Server responds `200` with the artifact in-body and an `X-PAYMENT-RESPONSE` header carrying the settlement receipt (`rail`, `network`, `facilitator`, `transaction`, `payer`).
-
-Solana buyers need no SOL: the facilitator's `feePayer` sponsors the network fee, so a USDC balance is enough. `x402-fetch` does steps 2-3 automatically: see [`examples/agent-client.ts`](examples/agent-client.ts) and [`examples/curl.md`](examples/curl.md).
-
-## Real backend / API keys
-
-| Market | Provider | Live when | Otherwise |
+| Rail | Network (default) | Facilitator (default) | Switch |
 |---|---|---|---|
-| crypto | [CoinGecko](https://www.coingecko.com/en/api) `/simple/price` | **always**: keyless | n/a |
-| flight | [Amadeus Self-Service](https://developers.amadeus.com) `/v2/shopping/flight-offers` | `AMADEUS_CLIENT_ID` + `AMADEUS_CLIENT_SECRET` | deterministic drifting fixtures, `source: "fixture"`, `live: false` |
+| Base | `base-sepolia` (testnet) | `https://x402.org/facilitator` | `NETWORK=base` for mainnet |
+| Solana | `solana` (**mainnet**) | `https://facilitator.payai.network` | `SOLANA_NETWORK=devnet` for devnet |
 
-CoinGecko needs no key at all, so crypto watches are real out of the box; `COINGECKO_API_KEY` only raises rate limits. Amadeus is free and optional. Flight fixtures drift in ten-minute buckets so a polling client sees movement, and they are labeled in three places (`source`, `live`, `notes`): you will never mistake one for a real quote. A live Amadeus call that fails degrades to fixtures with a note rather than failing the paid call.
+The defaults are not both testnets: Base defaults to Sepolia, but Solana defaults to mainnet and only the exact value `SOLANA_NETWORK=devnet` selects devnet. The Solana facilitator sponsors the network fee, so a buyer needs USDC and no SOL. A rail whose pay-to address is missing or malformed is dropped from `accepts` with a startup warning; the other rail keeps working.
 
-Flight snapshots track `cheapest` and `cheapest_nonstop` as separate items, because they move independently and an agent usually cares about one of them specifically.
+**Payment settles before the request is validated.** The paywall verifies and settles the payment, and only then does the route handler run, so a request with bad parameters (400) or a failed CoinGecko call (500) has already been charged. A facilitator failure (402 `settlement failed`, 502) means no charge. Check parameters for free with `GET /watch-key` before paying.
 
-Payment envs: `PAY_TO_ADDRESS`, `SOLANA_PAY_TO_ADDRESS`, `NETWORK`/`FACILITATOR_URL` (EVM rail), `SOLANA_NETWORK`/`SOLANA_FACILITATOR_URL` (Solana rail). A rail whose address is missing or malformed is dropped from `accepts` with a startup warning: the other rail keeps working. `SIGNING_SECRET` signs both the artifacts **and the cursors**, so rotating it invalidates every cursor already issued.
+## Configuration
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PORT` | `4044` | Listen port |
+| `PAY_TO_ADDRESS` | suite address | Base USDC receive address |
+| `SOLANA_PAY_TO_ADDRESS` | suite address | Solana USDC receive address |
+| `NETWORK` | `base-sepolia` | `base` for Base mainnet |
+| `SOLANA_NETWORK` | mainnet | `devnet` for Solana devnet |
+| `FACILITATOR_URL` | `https://x402.org/facilitator` | Base facilitator |
+| `SOLANA_FACILITATOR_URL` | `https://facilitator.payai.network` | Solana facilitator |
+| `SOLANA_FEE_PAYER` | the facilitator's advertised account | Fee sponsor advertised to Solana buyers |
+| `PUBLIC_BASE_URL` | request host | Base URL used in the 402 `resource` field |
+| `SIGNING_SECRET` | public dev secret | Signs artifacts and cursors. Set it in production. |
+| `COINGECKO_API_KEY`, `COINGECKO_BASE_URL` | none, `https://api.coingecko.com/api/v3` | Optional CoinGecko key and endpoint |
+| `AMADEUS_CLIENT_ID`, `AMADEUS_CLIENT_SECRET`, `AMADEUS_BASE_URL` | none, none, `https://test.api.amadeus.com` | Live flight fares |
+
+If `SIGNING_SECRET` is unset the server uses a public development secret, so anyone can forge artifacts and cursors; it prints a warning at startup. Changing the secret invalidates every cursor already issued.
 
 ## For AI agents
 
-- **[skill.md](skill.md)**: agent-facing skill file: endpoints, prices, schemas, payment instructions.
-- **`GET /.well-known/x402`**: machine-readable manifest, both rails per resource, indexable by [x402scan.com](https://x402scan.com), the x402 Bazaar, and [agentic.market](https://agentic.market).
-- **MCP**: [`examples/mcp-tool.md`](examples/mcp-tool.md) exposes `price_check` as a Claude tool that pays per call and threads the cursor for you.
+- [skill.md](skill.md): endpoints, prices, schemas and payment instructions.
+- `GET /.well-known/x402`: discovery manifest with both rails per resource.
+- [examples/mcp-tool.md](examples/mcp-tool.md): a `price_check` MCP tool sketch that pays per call and threads the cursor.
+- [openapi.json](openapi.json): OpenAPI description including the 402 responses.
 
-The polling loop is three lines: check, keep the cursor, check again with it.
+## FAQ
+
+### What is x402-price-watch?
+
+A small Express service that charges $0.002 in USDC per `GET /check` and answers with the current price of a crypto basket or a flight route plus what changed since your last call. Payment uses the x402 protocol (HTTP 402) on Base or Solana.
+
+### How does it know what changed if it keeps no state?
+
+The client carries the state. Each response includes a cursor signed with HMAC-SHA256 holding the watch key, the observation time and the price per item. Send it back and the server verifies it and computes the delta from those prices.
+
+### Are the prices real?
+
+Crypto prices always come live from CoinGecko's `/simple/price`. Flight prices are live only when Amadeus credentials are configured. Otherwise they are deterministic fixtures labeled `source: "fixture"` and `live: false`. `GET /sources` reports which mode a deployment is in.
+
+### What happens if I send bad parameters or CoinGecko is down?
+
+You get a 400 (with the bad parameter named) or a 500 `check_failed`, and the payment has already settled, because the paywall settles before the handler runs. Validate with the free `GET /watch-key` first. Unknown CoinGecko ids are not an error: they are omitted from `items` and listed in `snapshot.missing`, and the call is still charged.
+
+### Which networks does it use, and is it testnet by default?
+
+Base defaults to `base-sepolia` (switch with `NETWORK=base`). Solana defaults to mainnet unless `SOLANA_NETWORK=devnet` is set exactly. Check `GET /healthz` for what a running instance advertises.
+
+### Why did my delta come back empty?
+
+Read `delta.cursorStatus` and `notes`. `none` means no cursor was sent, `wrong_watch` means you changed a parameter (ids, `vs`, route, dates, adults or cabin), `bad_signature` means the cursor was altered or the operator changed `SIGNING_SECRET`, `malformed` and `unsupported_version` mean it was not a cursor this server issued.
+
+### How do I verify a result I paid for?
+
+Send the `check` object's `payload` and `signature` to `POST /verify`. It returns `{ "valid": true }` when the signature matches the server's `SIGNING_SECRET`.
+
+### Does it support quote currencies other than USD?
+
+`vs` is passed to CoinGecko, which returns prices in that currency, but the fields are still named `priceUsd`, `currentUsd` and `previousUsd` regardless. Treat them as values in the `vs` currency, stated in each item's `extra.vsCurrency`.
+
+### How do I run it and receive the money myself?
+
+Copy `.env.example` to `.env`, set `PAY_TO_ADDRESS` and `SOLANA_PAY_TO_ADDRESS` to your own wallets, set a real `SIGNING_SECRET`, choose `NETWORK` and `SOLANA_NETWORK`, then `npm run dev` or `npm run build && npm start`.
 
 ## Docs
 
-Full docs on GitHub Pages: **https://nirholas.github.io/x402-price-watch/**: [tutorial](https://nirholas.github.io/x402-price-watch/tutorial), [API reference](https://nirholas.github.io/x402-price-watch/api), [agents guide](https://nirholas.github.io/x402-price-watch/agents).
+Full docs on GitHub Pages: **https://nirholas.github.io/x402-price-watch/** ([tutorial](https://nirholas.github.io/x402-price-watch/tutorial.md), [API reference](https://nirholas.github.io/x402-price-watch/api.md), [agents guide](https://nirholas.github.io/x402-price-watch/agents.md)).
 
 Part of the [x402 Suite](https://github.com/nirholas/x402-suite).
 

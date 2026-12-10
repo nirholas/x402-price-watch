@@ -166,7 +166,7 @@ Two items are tracked, because they move independently:
 
 `extra` carries the carrier, stops, times, duration, remaining seats, and how many offers were scanned.
 
-**Errors**: `400` invalid query (names the bad parameter, includes worked examples), `402` unpaid, `500` `check_failed`.
+**Errors**: `400` invalid query (names the bad parameter, includes worked examples), `402` unpaid, `500` `check_failed`. The 400 and 500 are returned after the payment has settled, so they are charged; see the error table below.
 
 ---
 
@@ -214,7 +214,7 @@ Body: `{"payload": …, "signature": "hex"}` → `{"valid": true|false}`. Works 
 
 | Status | Meaning |
 |---|---|
-| 400 | Invalid query — names the bad parameter and includes worked examples |
+| 400 | Invalid query, names the bad parameter and includes worked examples. **Charged:** the payment settles before the query is validated. Pre-check with the free `GET /watch-key` |
 | 402 | Payment required, or the payment failed verification/settlement. Body carries the dual-rail `accepts[]` and an `error` reason |
-| 500 | `check_failed`, or `no_payment_rail` when neither rail is configured |
+| 500 | `check_failed` (CoinGecko failed; **charged**, payment already settled), or `no_payment_rail` when neither rail is configured (not charged) |
 | 502 | `facilitator_unreachable` / `settlement_error` — the rail's facilitator failed; nothing was charged |

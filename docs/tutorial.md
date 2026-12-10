@@ -12,7 +12,7 @@ cd x402-price-watch
 npm install
 ```
 
-Requires Node 18+.
+Requires Node `^22.20.0 || >=24.5.0` (see `engines` in `package.json`).
 
 ## 2. Configure
 
