@@ -2,7 +2,7 @@
 
 > x402-price-watch is a TypeScript Express service that sells price checks for crypto tokens (live CoinGecko) and flights (Amadeus or labeled fixtures) over x402: $0.002 USDC on Base or Solana returns a signed snapshot, the delta since your cursor, a trend and a new cursor.
 
-Documentation for x402-price-watch, an Express service where one GET /check costs $0.002 in USDC on Base or Solana and returns a signed price snapshot, the change since the cursor you sent, a trend and a new cursor. Crypto prices are live from CoinGecko; flight prices are live from Amadeus when credentials are set and labeled fixtures otherwise. Payment settles before the request is validated, so a 400 or 500 on a paid route has already been charged.
+Documentation for x402-price-watch, an Express service where one GET /check costs $0.002 in USDC on Base or Solana and returns a signed price snapshot, the change since the cursor you sent, a trend and a new cursor. Crypto prices are live from CoinGecko; flight prices are live from Amadeus when credentials are set and labeled fixtures otherwise. Payment is x402 v2 and settles only after the check succeeds, so a 400 or 500 on a paid route is not charged.
 
 ## Docs
 

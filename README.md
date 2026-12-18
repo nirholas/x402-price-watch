@@ -70,9 +70,9 @@ curl "http://localhost:4044/check?market=crypto&ids=bitcoin,ethereum&cursor=eyJ2
 curl "http://localhost:4044/check?market=flight&origin=JFK&destination=LAX&departureDate=2026-09-14"
 ```
 
-Without an `X-PAYMENT` header these return `402` with the payment requirements. Use `x402-fetch` (Base) or a Solana x402 client to pay and retry.
+Without a `PAYMENT-SIGNATURE` header these return `402` with the payment requirements in the `PAYMENT-REQUIRED` header (and the body). Use any x402 v2 client, for example `@x402/fetch`, to pay and retry.
 
-The 200 body is `{ "check": { "payload", "signature", "algorithm": "HMAC-SHA256", "canonicalization": "sorted-json" }, "payment": { ... } }`. `payload` holds `snapshot` (`items`, `missing`), `delta`, `trend`, `cursor`, `source`, `live`, `observedAt` and `notes`. Flight snapshots track `cheapest` and `cheapest_nonstop` as separate items.
+The 200 body is `{ "check": { "payload", "signature", "algorithm": "HMAC-SHA256", "canonicalization": "sorted-json" }, "payment": { ... } }`. `payload` holds `snapshot` (`items`, `missing`), `delta`, `trend`, `cursor`, `source`, `live`, `observedAt` and `notes`. `payment` names the rail, network, payer and amount; its `transaction` is `null` because the payment settles after the check succeeds, and the transaction is in the `PAYMENT-RESPONSE` header. Flight snapshots track `cheapest` and `cheapest_nonstop` as separate items.
 
 ## The cursor
 
@@ -99,16 +99,16 @@ The cursor is `base64url(canonical JSON)` plus a dot and a hex HMAC-SHA256, buil
 
 ## Payment rails
 
-The 402 body is x402 version 1 with one `accepts` entry per rail, both at the same price, with `maxTimeoutSeconds` 60.
+The service speaks x402 v2. The 402 carries the `PaymentRequired` object in the `PAYMENT-REQUIRED` header (base64) and as the JSON body: one `accepts` entry per rail, both at the same price (`amount` in USDC atomic units), with CAIP-2 network ids and `maxTimeoutSeconds` 60. The route's input and output schema travel in `extensions.bazaar`. Pay by retrying with a `PAYMENT-SIGNATURE` header; the receipt comes back in `PAYMENT-RESPONSE`. A v1 `X-PAYMENT` header is refused with a 402 that says so.
 
-| Rail | Network (default) | Facilitator (default) | Switch |
-|---|---|---|---|
-| Base | `base-sepolia` (testnet) | `https://x402.org/facilitator` | `NETWORK=base` for mainnet |
-| Solana | `solana` (**mainnet**) | `https://facilitator.payai.network` | `SOLANA_NETWORK=devnet` for devnet |
+| Rail | Network (default) | Switch |
+|---|---|---|
+| Base | `eip155:84532` (Base Sepolia) | `NETWORK=base` (or `eip155:8453`) for mainnet |
+| Solana | follows `NETWORK`: `solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1` (Devnet) with Base Sepolia, `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp` (mainnet) with Base | `SOLANA_NETWORK=devnet` or `mainnet-beta` (or a CAIP-2 id) |
 
-The defaults are not both testnets: Base defaults to Sepolia, but Solana defaults to mainnet and only the exact value `SOLANA_NETWORK=devnet` selects devnet. The Solana facilitator sponsors the network fee, so a buyer needs USDC and no SOL. A rail whose pay-to address is missing or malformed is dropped from `accepts` with a startup warning; the other rail keeps working.
+Both rails default to testnets. One facilitator, `FACILITATOR_URL`, settles both rails: `https://x402.org/facilitator` when both are testnets (it settles only Base Sepolia and Solana Devnet), `https://facilitator.payai.network` otherwise (free, no key). The Solana fee payer comes from the facilitator's `/supported` list, so a buyer needs USDC and no SOL. A rail whose pay-to address is missing or malformed, or that the facilitator cannot settle, is dropped from `accepts` with a startup warning; the other rail keeps working.
 
-**Payment settles before the request is validated.** The paywall verifies and settles the payment, and only then does the route handler run, so a request with bad parameters (400) or a failed CoinGecko call (500) has already been charged. A facilitator failure (402 `settlement failed`, 502) means no charge. Check parameters for free with `GET /watch-key` before paying.
+**You pay only for a successful check.** The paywall verifies the payment, runs the check, and settles only if the answer is below 400. A request with bad parameters (400) or a failed CoinGecko call (500) is not charged. If settlement itself fails you get a 402 instead of the check.
 
 ## Configuration
 
@@ -117,11 +117,9 @@ The defaults are not both testnets: Base defaults to Sepolia, but Solana default
 | `PORT` | `4044` | Listen port |
 | `PAY_TO_ADDRESS` | suite address | Base USDC receive address |
 | `SOLANA_PAY_TO_ADDRESS` | suite address | Solana USDC receive address |
-| `NETWORK` | `base-sepolia` | `base` for Base mainnet |
-| `SOLANA_NETWORK` | mainnet | `devnet` for Solana devnet |
-| `FACILITATOR_URL` | `https://x402.org/facilitator` | Base facilitator |
-| `SOLANA_FACILITATOR_URL` | `https://facilitator.payai.network` | Solana facilitator |
-| `SOLANA_FEE_PAYER` | the facilitator's advertised account | Fee sponsor advertised to Solana buyers |
+| `NETWORK` | `base-sepolia` | `base` for Base mainnet (CAIP-2 ids also accepted) |
+| `SOLANA_NETWORK` | follows `NETWORK` (Devnet with `base-sepolia`) | `devnet` or `mainnet-beta` to set it explicitly |
+| `FACILITATOR_URL` | `https://x402.org/facilitator` on testnets, `https://facilitator.payai.network` on mainnet | Facilitator that verifies and settles both rails |
 | `PUBLIC_BASE_URL` | request host | Base URL used in the 402 `resource` field |
 | `SIGNING_SECRET` | public dev secret | Signs artifacts and cursors. Set it in production. |
 | `COINGECKO_API_KEY`, `COINGECKO_BASE_URL` | none, `https://api.coingecko.com/api/v3` | Optional CoinGecko key and endpoint |
@@ -152,11 +150,11 @@ Crypto prices always come live from CoinGecko's `/simple/price`. Flight prices a
 
 ### What happens if I send bad parameters or CoinGecko is down?
 
-You get a 400 (with the bad parameter named) or a 500 `check_failed`, and the payment has already settled, because the paywall settles before the handler runs. Validate with the free `GET /watch-key` first. Unknown CoinGecko ids are not an error: they are omitted from `items` and listed in `snapshot.missing`, and the call is still charged.
+You get a 400 (with the bad parameter named) or a 500 `check_failed`, and you are not charged: the paywall settles the payment only after the check answers below 400. `GET /watch-key` validates parameters for free. Unknown CoinGecko ids are not an error: they are omitted from `items` and listed in `snapshot.missing`, and the call is still charged.
 
 ### Which networks does it use, and is it testnet by default?
 
-Base defaults to `base-sepolia` (switch with `NETWORK=base`). Solana defaults to mainnet unless `SOLANA_NETWORK=devnet` is set exactly. Check `GET /healthz` for what a running instance advertises.
+Yes, both rails. Base defaults to Base Sepolia (`eip155:84532`; switch with `NETWORK=base`) and Solana follows it (Devnet, mainnet with `NETWORK=base`). Check `GET /healthz` or `GET /.well-known/x402` for what a running instance advertises.
 
 ### Why did my delta come back empty?
 

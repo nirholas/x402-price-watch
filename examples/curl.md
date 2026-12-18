@@ -31,44 +31,52 @@ Response (trimmed):
 
 ```
 HTTP/1.1 402 Payment Required
+PAYMENT-REQUIRED: eyJ4NDAyVmVyc2lvbiI6Mi…   (base64 of the body below)
 Content-Type: application/json
 
 {
-  "x402Version": 1,
-  "error": "X-PAYMENT header is required",
+  "x402Version": 2,
+  "error": "PAYMENT-SIGNATURE header is required",
+  "resource": {
+    "url": "http://localhost:4044/check",
+    "description": "One price poll: fresh snapshot, delta vs your cursor, trend, and a new cursor for the next check",
+    "mimeType": "application/json",
+    "serviceName": "x402-price-watch"
+  },
   "accepts": [
     {
       "scheme": "exact",
-      "network": "base-sepolia",
-      "maxAmountRequired": "2000",
-      "resource": "http://localhost:4044/check",
-      "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402",
+      "network": "eip155:84532",
+      "amount": "2000",
       "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+      "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402",
+      "maxTimeoutSeconds": 60,
       "extra": { "name": "USDC", "version": "2" }
     },
     {
       "scheme": "exact",
-      "network": "solana",
-      "maxAmountRequired": "2000",
-      "resource": "http://localhost:4044/check",
+      "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
+      "amount": "2000",
+      "asset": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
       "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW",
-      "asset": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-      "extra": { "name": "USD Coin", "decimals": 6, "feePayer": "2wKupLR9q6wXYppw8Gr2NvWxKBUqm4PPJKkQfoxHDBg4" }
+      "maxTimeoutSeconds": 60,
+      "extra": { "feePayer": "<the facilitator's fee payer>" }
     }
-  ]
+  ],
+  "extensions": { "bazaar": { "info": { "input": { … }, "output": { … } }, "schema": { … } } }
 }
 ```
 
-The `accepts` array is the machine-readable price sheet, one entry per rail: `maxAmountRequired` is in USDC base units (6 decimals), so `"2000"` is $0.002. Pick one:
+This is x402 v2: networks are CAIP-2 ids (`eip155:84532` is Base Sepolia, `solana:EtWTRABZ…` is Solana Devnet), and `extensions.bazaar` describes the query parameters and the 200 body. The `accepts` array is the machine-readable price sheet, one entry per rail: `amount` is in USDC atomic units (6 decimals), so `"2000"` is $0.002. Pick one:
 
 ```bash
 curl -s "http://localhost:4044/check?market=crypto&ids=bitcoin,ethereum" \
-  | jq '.accepts[] | {network, payTo, asset, maxAmountRequired}'
+  | jq '.accepts[] | {network, payTo, asset, amount}'
 ```
 
 ## 2. Pay — on either rail
 
-The `X-PAYMENT` header is a base64-encoded, wallet-signed authorization matching one of those entries. Hand-rolling it means EIP-712 (Base) or SPL transaction building (Solana) — use a client:
+The `PAYMENT-SIGNATURE` header is a base64-encoded, wallet-signed authorization matching one of those entries. Hand-rolling it means EIP-712 (Base) or SPL transaction building (Solana) — use a client:
 
 **Base / EVM**
 
@@ -76,19 +84,19 @@ The `X-PAYMENT` header is a base64-encoded, wallet-signed authorization matching
 PRIVATE_KEY=0x... npm run client       # examples/agent-client.ts does the full loop
 ```
 
-Under the hood: parse the 402 → sign an EIP-3009 `transferWithAuthorization` for the exact amount → retry with `X-PAYMENT: <base64 payload>`.
+Under the hood: parse the 402 → sign an EIP-3009 `transferWithAuthorization` for the exact amount → retry with `PAYMENT-SIGNATURE: <base64 payload>`.
 
 **Solana**
 
-Use any x402 Solana client, or `@three-ws/x402-payment-modal` in a browser. Under the hood: build a fee-sponsored SPL `transferChecked` for `maxAmountRequired` to the base58 `payTo`, have the wallet sign it, base64-encode the x402 envelope, retry with `X-PAYMENT`. `extra.feePayer` sponsors the SOL network fee, so your wallet needs only USDC.
+Use any x402 v2 Solana client, for example `@x402/fetch` with `ExactSvmScheme` from `@x402/svm/exact/client`. Under the hood: build an SPL `transferChecked` for `amount` to the base58 `payTo` with `extra.feePayer` as the fee payer, have the wallet sign it, base64-encode the x402 v2 payload, retry with `PAYMENT-SIGNATURE`. The facilitator's fee payer covers the SOL network fee, so your wallet needs only USDC.
 
-The server reads `network` off your payload, picks the matching requirement, and settles through **that rail's** facilitator — the two differ, and the receipt names the one that handled yours.
+The server reads `accepted.network` off your payload, picks the matching requirement, verifies it with the facilitator (one facilitator settles both rails), runs the check, and settles only if the check succeeded. A 400 or 500 is not charged.
 
 ## 3. Paid retry → 200 with the snapshot in-body
 
 ```
 HTTP/1.1 200 OK
-X-PAYMENT-RESPONSE: <base64 of {"success":true,"rail":"solana","network":"solana","facilitator":"https://facilitator.payai.network","transaction":"5xY…","payer":"7hF…","amount":"2000","asset":"USDC"}>
+PAYMENT-RESPONSE: <base64 of {"success":true,"transaction":"5xY…","network":"solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1","payer":"7hF…"}>
 
 {
   "check": {
@@ -103,11 +111,11 @@ X-PAYMENT-RESPONSE: <base64 of {"success":true,"rail":"solana","network":"solana
     },
     "signature": "…"
   },
-  "payment": { "success": true, "rail": "solana", "transaction": "5xY…" }
+  "payment": { "success": true, "rail": "solana", "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1", "transaction": null, "amount": "2000" }
 }
 ```
 
-Decode the header to see which rail settled:
+`payment.transaction` is `null` because the payment settles after the check is built; the transaction is in the header. Decode it to see which rail settled:
 
 ```bash
 echo "<header value>" | base64 -d | jq

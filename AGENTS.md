@@ -13,15 +13,16 @@ x402-price-watch is a TypeScript Express service with one paid route, `GET /chec
 ## Layout
 
 - `src/server.ts`: Express app: paywall on `GET /check`, free routes `/watch-key`, `/sources`, `/verify`, `/healthz`, `/.well-known/x402`, `/skill.md`, static `public/`, startup banner
-- `src/payments.ts`: Dual-rail x402 paywall (verify then settle, then the handler), env-driven rails, 402 challenge builder
+- `src/payments.ts`: Dual-rail x402 v2 paywall (verify, run the handler, settle only if it answered below 400), 402 challenge builder
+- `src/x402.ts`: Shared x402 v2 protocol layer on the official `@x402/*` packages: env-driven rails, CAIP-2 networks, headers, facilitator client, live `/.well-known/x402`
 - `src/service.ts`: Query validation, watch keys, crypto and flight snapshots, delta and trend computation, signed result
 - `src/cursor.ts`: Cursor encode and decode (`base64url(JSON).hex HMAC`), status values
 - `src/sign.ts`: HMAC-SHA256 signing and verification of artifacts, dev-secret detection
 - `src/coingecko.ts`: CoinGecko `/simple/price` client
 - `src/amadeus.ts`: Amadeus Self-Service client (OAuth token, flight offers)
 - `src/fixtures.ts`: Deterministic flight fixtures used when Amadeus is not configured or fails
-- `src/schemas.ts`: Payment schemas and the input and output JSON schemas advertised in 402 bodies
-- `examples/`: `agent-client.ts` (x402-fetch end to end), `curl.md`, `mcp-tool.md`
+- `src/schemas.ts`: The input and output JSON schemas advertised in the 402 (Bazaar extension)
+- `examples/`: `agent-client.ts` (`@x402/fetch` end to end), `curl.md`, `mcp-tool.md`
 - `public/`: Served by the app: index.html, openapi.json, `.well-known/x402`, favicon, og image
 - `docs/`: GitHub Pages site (legacy build from `/docs` on `main`): index.html, tutorial.md, api.md, agents.md
 - `plugins/x402-price-watch/`: Claude Code plugin (skills)
@@ -42,8 +43,9 @@ There is no test suite in this repository. After a change, run `npm run build` (
 
 ## Rules
 
-- The paywall settles before the route handler runs. A 400 or 500 from `/check` has already taken the payment; keep that stated in the docs and do not claim otherwise.
-- Base defaults to `base-sepolia` but Solana defaults to mainnet. Only `SOLANA_NETWORK=devnet` selects devnet.
+- The paywall settles only after the route handler answers below 400, so a 400 or 500 from `/check` is not charged. Keep the docs saying so.
+- Both rails default to testnets: Base Sepolia, and Solana follows `NETWORK` (Devnet with `base-sepolia`, mainnet with `base`). One facilitator (`FACILITATOR_URL`) settles both rails; it defaults to x402.org on testnets and PayAI on mainnet. `/.well-known/x402` is served with the live rails.
+- `src/x402.ts` is shared verbatim across the x402 Suite; change behaviour in `src/payments.ts`, not there.
 - `SIGNING_SECRET` signs both artifacts and cursors. A missing secret falls back to a public dev value (the server warns at startup).
 - Flight results without Amadeus credentials are fixtures and must stay labeled `source: "fixture"`, `live: false`.
 - The field names `priceUsd`, `currentUsd` and `previousUsd` are used even when `vs` is not `usd`.

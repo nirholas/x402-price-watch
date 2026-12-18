@@ -1,10 +1,11 @@
 /**
- * Full x402 flow against x402-price-watch, EVM rail (primary).
+ * Full x402 v2 flow against x402-price-watch, EVM rail (primary).
  *
  * The paid route is DUAL RAIL: the 402 challenge lists USDC on Base and USDC on
  * Solana at the same price, and you pay with whichever you hold. This example
- * uses `x402-fetch` + `viem`, which handles the Base rail. See the "Solana rail"
- * note at the bottom of this file for the SVM path.
+ * uses the official `@x402/fetch` client with the EVM scheme + `viem`, which
+ * handles the Base rail. See the "Solana rail" note at the bottom of this file
+ * for the SVM path.
  *
  * Flow:
  *   1. GET /sources     (free)  — will these be live prices or fixtures?
@@ -20,8 +21,10 @@
  * PRIVATE_KEY must hold Base Sepolia USDC (faucet: https://faucet.circle.com).
  */
 import { config } from "dotenv";
+import { decodePaymentRequiredHeader, decodePaymentResponseHeader } from "@x402/core/http";
+import { ExactEvmScheme } from "@x402/evm/exact/client";
+import { wrapFetchWithPayment, x402Client } from "@x402/fetch";
 import { privateKeyToAccount } from "viem/accounts";
-import { wrapFetchWithPayment, decodeXPaymentResponse } from "x402-fetch";
 
 config();
 
@@ -34,7 +37,14 @@ if (!PRIVATE_KEY) {
 }
 
 const account = privateKeyToAccount(PRIVATE_KEY as `0x${string}`);
-const payFetch = wrapFetchWithPayment(fetch, account);
+const client = new x402Client().register("eip155:*", new ExactEvmScheme(account));
+// Never sign more than 0.01 USDC per call, whatever a server asks for.
+client.onBeforePaymentCreation(async ({ selectedRequirements }) =>
+  BigInt(selectedRequirements.amount) > 10_000n
+    ? { abort: true, reason: `price ${selectedRequirements.amount} is over the 0.01 USDC cap` }
+    : undefined,
+);
+const payFetch = wrapFetchWithPayment(fetch, client);
 
 function url(params: Record<string, string>): string {
   const u = new URL(`${BASE_URL}/check`);
@@ -43,10 +53,16 @@ function url(params: Record<string, string>): string {
 }
 
 function printReceiptHeader(res: Response, label: string): void {
-  const header = res.headers.get("x-payment-response");
+  const header = res.headers.get("PAYMENT-RESPONSE");
   if (header) {
-    console.log(`  ${label} X-PAYMENT-RESPONSE:`, JSON.stringify(decodeXPaymentResponse(header)));
+    console.log(`  ${label} PAYMENT-RESPONSE:`, JSON.stringify(decodePaymentResponseHeader(header)));
   }
+}
+
+/** Throw with the server's answer when a paid call did not return 200. */
+async function paidJson(res: Response, label: string): Promise<any> {
+  if (!res.ok) throw new Error(`${label} failed: ${res.status} ${await res.text()}`);
+  return res.json();
 }
 
 /** Print the parts of a check an agent actually branches on. */
@@ -94,9 +110,19 @@ async function main(): Promise<void> {
   const keyRes = await fetch(`${BASE_URL}/watch-key?${new URLSearchParams(cryptoParams)}`);
   console.log("\n2) watch key:", JSON.stringify(await keyRes.json()));
 
+  // The raw 402, so you can see both rails on offer (PAYMENT-REQUIRED header).
+  const unpaid = await fetch(url(cryptoParams));
+  const required = unpaid.headers.get("PAYMENT-REQUIRED");
+  if (unpaid.status === 402 && required) {
+    console.log("\n   402 Payment Required — accepted rails:");
+    for (const a of decodePaymentRequiredHeader(required).accepts) {
+      console.log(`     ${a.network.padEnd(42)} ${a.amount} USDC atomic units → ${a.payTo}`);
+    }
+  }
+
   // 3. Paid: first poll. No cursor, so no deltas — every change is "new".
   const firstRes = await payFetch(url(cryptoParams));
-  const first = await firstRes.json();
+  const first = await paidJson(firstRes, "poll#1");
   console.log("\n3) first poll (no cursor):");
   summarize(first.check.payload);
   printReceiptHeader(firstRes, "poll#1");
@@ -106,7 +132,7 @@ async function main(): Promise<void> {
   //    will be tiny or zero, which is itself a useful thing to see.
   const cursor: string = first.check.payload.cursor;
   const secondRes = await payFetch(url({ ...cryptoParams, cursor }));
-  const second = await secondRes.json();
+  const second = await paidJson(secondRes, "poll#2");
   console.log("\n4) second poll (cursor applied):");
   summarize(second.check.payload);
   printReceiptHeader(secondRes, "poll#2");
@@ -117,7 +143,7 @@ async function main(): Promise<void> {
   const flightRes = await payFetch(
     url({ market: "flight", origin: "JFK", destination: "LAX", departureDate: "2026-09-14" }),
   );
-  const flight = await flightRes.json();
+  const flight = await paidJson(flightRes, "flight");
   console.log("\n5) flight poll:");
   summarize(flight.check.payload);
   printReceiptHeader(flightRes, "flight");
@@ -136,35 +162,27 @@ main().catch((err) => {
 /* ---------------------------------------------------------------------------
  * Solana rail — the same route, paid with USDC on Solana.
  *
- * The 402 body's `accepts` array has a second entry with `network: "solana"`, a
- * base58 `payTo`, the USDC mint as `asset`, and `extra.feePayer` — the
- * facilitator account that sponsors the SOL network fee, so your wallet needs
- * only USDC. Note the two rails settle through DIFFERENT facilitators: the
- * reference x402.org facilitator does not settle Solana mainnet, so this server
- * routes the Solana rail to PayAI by default (SOLANA_FACILITATOR_URL).
+ * The 402's `accepts` array has a second entry with a `solana:` CAIP-2 network
+ * (Devnet, `solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1`, next to Base Sepolia), a
+ * base58 `payTo`, the USDC mint as `asset`, and `extra.feePayer`: the
+ * facilitator's account that pays the SOL network fee, so your wallet needs
+ * only USDC. One facilitator settles both rails.
  *
- * Build a fee-sponsored SPL `transferChecked` for `maxAmountRequired`, sign it,
- * and send it base64-encoded as `X-PAYMENT`:
+ * Register the official SVM scheme next to (or instead of) the EVM one; the
+ * client picks whichever rail it has a signer for:
  *
- *   const challenge = await (await fetch(url({ market: "crypto", ids: "bitcoin" }))).json();
- *   const solana = challenge.accepts.find((a: any) => a.network.startsWith("solana"));
+ *   import { ExactSvmScheme } from "@x402/svm/exact/client";
+ *   import { createKeyPairSignerFromBytes } from "@solana/kit";
+ *   import { base58 } from "@scure/base";
  *
- *   //   import { prepareSolanaCheckout, encodeX402Payment }
- *   //     from "@three-ws/x402-payment-modal/server";
- *   //   const { tx_base64 } = await prepareSolanaCheckout({ accept: solana, buyer: myPubkey });
- *   //   const signed = await wallet.signTransaction(tx_base64);
- *   //   const { x_payment } = encodeX402Payment({
- *   //     accept: solana, signedTxBase64: signed, resourceUrl: solana.resource,
- *   //   });
- *   //   await fetch(url({ market: "crypto", ids: "bitcoin" }), {
- *   //     headers: { "X-PAYMENT": x_payment },
- *   //   });
+ *   const signer = await createKeyPairSignerFromBytes(base58.decode(process.env.SOLANA_PRIVATE_KEY!));
+ *   client.register("solana:*", new ExactSvmScheme(signer));
  *
  * And the raw dual-rail 402 body, for reference:
  *
  *   curl -s "http://localhost:4044/check?market=crypto&ids=bitcoin" \\
- *     | jq '.accepts[] | {network, payTo, maxAmountRequired}'
+ *     | jq '.accepts[] | {network, payTo, amount}'
  *
- *   { "network": "base-sepolia", "payTo": "0x4025…2402", "maxAmountRequired": "2000" }
- *   { "network": "solana",       "payTo": "Wwwu…T3WwW", "maxAmountRequired": "2000" }
+ *   { "network": "eip155:84532", "payTo": "0x4025…2402", "amount": "2000" }
+ *   { "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1", "payTo": "Wwwu…T3WwW", "amount": "2000" }
  * ------------------------------------------------------------------------- */

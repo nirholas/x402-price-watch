@@ -1,5 +1,5 @@
 {
-  "x402Version": 1,
+  "x402Version": 2,
   "name": "x402-price-watch",
   "description": "Pay-per-poll price watching — every check returns a fresh snapshot plus delta vs your cursor (flights via Amadeus, crypto via CoinGecko)",
   "homepage": "https://nirholas.github.io/x402-price-watch/",
@@ -8,22 +8,21 @@
   "skill": "/skill.md",
   "payment": {
     "note": "Pay in USDC on Base or Solana — your client picks the rail. Every 402 challenge lists both.",
+    "facilitator": "https://x402.org/facilitator",
     "rails": [
       {
         "scheme": "exact",
-        "network": "base-sepolia",
+        "network": "eip155:84532",
         "asset": "USDC",
         "assetAddress": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
-        "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402",
-        "facilitator": "https://x402.org/facilitator"
+        "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402"
       },
       {
         "scheme": "exact",
-        "network": "solana",
+        "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
         "asset": "USDC",
-        "assetAddress": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-        "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW",
-        "facilitator": "https://facilitator.payai.network"
+        "assetAddress": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+        "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW"
       }
     ]
   },
@@ -33,32 +32,29 @@
       "description": "One price poll. Returns a signed snapshot, the delta against the opaque cursor you supplied, a trend read, and a fresh cursor for the next check. Stateless: the cursor carries your history, so every paid call returns a complete artifact.",
       "price": "$0.002",
       "networks": [
-        "base-sepolia",
-        "solana"
+        "eip155:84532",
+        "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1"
       ],
       "asset": "USDC",
       "accepts": [
         {
           "scheme": "exact",
-          "network": "base-sepolia",
+          "network": "eip155:84532",
           "asset": "USDC",
           "assetAddress": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
           "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402",
-          "facilitator": "https://x402.org/facilitator",
-          "maxAmountRequired": "2000"
+          "amount": "2000"
         },
         {
           "scheme": "exact",
-          "network": "solana",
+          "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
           "asset": "USDC",
-          "assetAddress": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "assetAddress": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
           "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW",
-          "facilitator": "https://facilitator.payai.network",
-          "maxAmountRequired": "2000",
+          "amount": "2000",
           "extra": {
             "name": "USD Coin",
-            "decimals": 6,
-            "feePayer": "2wKupLR9q6wXYppw8Gr2NvWxKBUqm4PPJKkQfoxHDBg4"
+            "decimals": 6
           }
         }
       ],
@@ -298,7 +294,7 @@
               "object",
               "null"
             ],
-            "description": "Settlement receipt for this call — same content as X-PAYMENT-RESPONSE."
+            "description": "The payment for this call (rail, network, payer, amount). The settlement transaction is in the PAYMENT-RESPONSE header."
           }
         }
       }

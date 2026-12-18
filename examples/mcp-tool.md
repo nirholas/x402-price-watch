@@ -1,8 +1,8 @@
 # Expose x402-price-watch as an MCP tool for Claude
 
-[MCP](https://modelcontextprotocol.io) lets Claude call your services as tools. This implementation wraps `x402-fetch`, so every call pays its own way with USDC.
+[MCP](https://modelcontextprotocol.io) lets Claude call your services as tools. This implementation wraps the official x402 v2 client, `@x402/fetch`, so every call pays its own way with USDC.
 
-The service is **dual rail** — its 402 challenges accept USDC on Base *and* USDC on Solana. `x402-fetch` pays the Base rail; to pay from a Solana wallet instead, swap the fetch wrapper for an x402 Solana client (see [`docs/agents.md`](../docs/agents.md#solana-rail)). Everything below is otherwise identical.
+The service is **dual rail** — its 402 challenges accept USDC on Base *and* USDC on Solana. The client below registers the EVM scheme and pays the Base rail; to pay from a Solana wallet instead, register `ExactSvmScheme` from `@x402/svm/exact/client` for `solana:*` (see [`docs/agents.md`](../docs/agents.md#solana-rail)). Everything below is otherwise identical.
 
 The one design decision worth copying: **the MCP server holds the cursor, not the model.** Cursors are long opaque strings scoped to a watch key; threading them through the model's context wastes tokens and invites corruption. Keep them in a map keyed by watch key and the model never has to see one.
 
@@ -12,15 +12,25 @@ The one design decision worth copying: **the MCP server holds the cursor, not th
 // price-watch-mcp.ts
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { wrapFetchWithPayment } from "x402-fetch";
+import { x402Client, wrapFetchWithPayment } from "@x402/fetch";
+import { ExactEvmScheme } from "@x402/evm/exact/client";
 import { privateKeyToAccount } from "viem/accounts";
 import { z } from "zod";
 
 const BASE = process.env.PRICE_WATCH_URL ?? "http://localhost:4044";
-const payFetch = wrapFetchWithPayment(
-  fetch,
-  privateKeyToAccount(process.env.PRIVATE_KEY as `0x${string}`),
+const MAX_PER_CALL = 10_000n; // 0.01 USDC in atomic units; a check costs 2000
+
+const client = new x402Client().register(
+  "eip155:*",
+  new ExactEvmScheme(privateKeyToAccount(process.env.PRIVATE_KEY as `0x${string}`)),
 );
+// Spend cap: v2 receipts carry no amount, so check the requirement before signing.
+client.onBeforePaymentCreation(async ({ selectedRequirements }) =>
+  BigInt(selectedRequirements.amount) > MAX_PER_CALL
+    ? { abort: true, reason: `price ${selectedRequirements.amount} is over the per-call cap` }
+    : undefined,
+);
+const payFetch = wrapFetchWithPayment(fetch, client);
 
 // watchKey → cursor. The model never sees these.
 const cursors = new Map<string, string>();
@@ -54,6 +64,7 @@ server.tool(
 
     const res = await payFetch(`${BASE}/check?${qs}`);
     const body = await res.json();
+    if (!res.ok) throw new Error(`GET /check → ${res.status}: ${JSON.stringify(body)}`);
     const payload = body.check.payload;
 
     cursors.set(watchKey, payload.cursor);
@@ -78,7 +89,7 @@ await server.connect(new StdioServerTransport());
 ```
 
 ```bash
-npm install @modelcontextprotocol/sdk x402-fetch viem zod tsx
+npm install @modelcontextprotocol/sdk @x402/fetch @x402/evm viem zod tsx
 ```
 
 ## Wire it into Claude Desktop
@@ -100,7 +111,7 @@ npm install @modelcontextprotocol/sdk x402-fetch viem zod tsx
 }
 ```
 
-Give the wallet a small, capped balance — every `price_check` call spends real (testnet) USDC. At $0.002 a call, $1 is 500 polls. The tool result includes `payment.rail` and `payment.facilitator`, so the agent can report what it spent and where it settled.
+Give the wallet a small, capped balance — every `price_check` call spends real (testnet) USDC. At $0.002 a call, $1 is 500 polls. The tool result includes `payment.rail`, `payment.network` and `payment.amount`, so the agent can report what it spent and on which chain. A failed check (400 or 500) is not charged.
 
 ## Prompting notes
 
