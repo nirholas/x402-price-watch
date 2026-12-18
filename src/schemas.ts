@@ -1,9 +1,9 @@
 // GENERATED from openapi.json — do not edit by hand.
 //
-// Per-route invocation contracts published inside the x402 402 challenge as
-// `accepts[].outputSchema`. `input` tells an agent how to build the request
-// (method, query/path params, JSON body fields); `output` is the JSON Schema of
-// the 200 body it gets back once payment settles.
+// Per-route invocation contracts published in the x402 v2 402 challenge as the
+// Bazaar discovery extension (`extensions.bazaar`). `input` tells an agent how
+// to build the request (method, query/path params, JSON body fields); `output`
+// is the JSON Schema of the 200 body it gets back once it pays.
 //
 // Deriving these from `openapi.json` keeps the runtime challenge — which the
 // x402scan discovery spec treats as authoritative — from ever contradicting the
@@ -307,7 +307,7 @@ export const ROUTE_SCHEMAS: Record<string, RouteSchema> = {
             "object",
             "null"
           ],
-          "description": "Settlement receipt for this call \u2014 same content as X-PAYMENT-RESPONSE."
+          "description": "The payment for this call (rail, network, payer, amount). The settlement transaction is in the PAYMENT-RESPONSE header."
         }
       }
     }
